@@ -723,6 +723,22 @@ def checks_installer(inst, workdir):
         expect(wait_until(lambda: ports_closed(inst), 20), "a port is still open")
     check("installer: stops while PLaMo 3 Translate is running", refuses_while_running)
 
+    def port_in_use():
+        # A port that another program holds, given by option: the installer stops at the
+        # prerequisite check, names the option and changes nothing.
+        with socket.socket() as other:
+            other.bind(("127.0.0.1", 0))
+            other.listen()
+            port = other.getsockname()[1]
+            status, output = run_installer(["--accept-license", "--destdir", inst.destdir, "--web-port", str(port)])
+        expect(status == 1, f"exit status {status}:\n{tail(output)}")
+        expect(f"TCP port {port} is already in use by another program; specify another port with --web-port"
+               in output, tail(output))
+        before = dict(inst.cfg)
+        inst.reload()
+        expect(inst.cfg == before, f"the settings changed: {before} -> {inst.cfg}")
+    check("installer: a port in use by another program is refused with the option to give", port_in_use)
+
     def license_gate():
         status, output = run_installer(["--yes", "--destdir", inst.destdir])
         expect(status == 1, f"exit status {status}:\n{tail(output)}")

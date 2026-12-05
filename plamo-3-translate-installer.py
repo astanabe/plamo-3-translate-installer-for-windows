@@ -61,24 +61,24 @@ PYTHON_URL = f"https://www.python.org/ftp/python/{PYTHON_VERSION}/{PYTHON_ZIP}"
 PYTHON_SHA256 = "90905e64a840557d8c1bc4f5b74db3d7ee85e3ffb217611cac1c7813acea4159"
 PYTHON_SIZE = 12619664
 
-LLAMA_TAG = "b12366"
+LLAMA_TAG = "b13007"
 LLAMA_BASE_URL = f"https://github.com/ggml-org/llama.cpp/releases/download/{LLAMA_TAG}"
 # Prebuilt llama.cpp archives: (file, sha256, size).
 LLAMA_ASSETS = {
     "cpu": [
-        ("llama-b12366-bin-win-cpu-x64.zip",
-         "b6b83e46546c04af52a700ea09638201493448cf52de207b2efefc1cecab625e", 25116739)],
+        ("llama-b13007-bin-win-cpu-x64.zip",
+         "ccabb7900ef842f72679b64845596c9fe67f17e6a3881c820bee56c58991ad26", 25611507)],
     "vulkan": [
-        ("llama-b12366-bin-win-vulkan-x64.zip",
-         "1708e3125afc80bcad84b571a3d1563fc776cad39acb9f2f3937f9bfbba50028", 38113369)],
+        ("llama-b13007-bin-win-vulkan-x64.zip",
+         "ee8d80dd6574c042df8693a0c2a4e872eae0fa4b11f7650fe1e3d6b8782d3db0", 38612993)],
     "cuda12": [
-        ("llama-b12366-bin-win-cuda-12.4-x64.zip",
-         "aba2321dcd0c02090e6d6cb504f0c77a35b6436a3276c4af5e4f250f414ad034", 319402123),
+        ("llama-b13007-bin-win-cuda-12.4-x64.zip",
+         "67cd80cea809282ce576a623306f948b545076e01ef61c59b56cb179a76851b5", 375814085),
         ("cudart-llama-bin-win-cuda-12.4-x64.zip",
          "8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6", 391443627)],
     "cuda13": [
-        ("llama-b12366-bin-win-cuda-13.5-x64.zip",
-         "0daccf3ee656174c0b93110330b8abb4274f48b0f0ddce8f8555f659fea996c2", 179728961),
+        ("llama-b13007-bin-win-cuda-13.5-x64.zip",
+         "972ce1f556817e917cc9faf79f90ad129c2c1b2f98a9b5965c75321158d263a6", 234959127),
         ("cudart-llama-bin-win-cuda-13.5-x64.zip",
          "c2bf4cc202bfbaaa7a0b75f5082457c3811326947bb216059b72839d844e9cba", 426314199)],
 }
@@ -133,10 +133,11 @@ KEYS = ("destdir", "model", "quant", "backend", "gpus", "ctx_size", "web_port", 
         "listen", "expose_llama")
 DEFAULTS = {
     "destdir": r"C:\LLM\PLaMo3Translate", "model": "2b", "quant": "Q4_K_M", "backend": "",
-    "gpus": "", "ctx_size": "auto", "web_port": "18080", "llama_port": "28080",
+    "gpus": "", "ctx_size": "auto", "web_port": "8080", "llama_port": "8081",
     "listen": "no", "expose_llama": "no",
 }
 FLAG_KEYS = ("listen", "expose_llama")
+PORT_KEYS = ("web_port", "llama_port")
 
 DOWNLOAD_RETRIES = 5     # consecutive attempts without progress before giving up
 DOWNLOAD_RETRY_DELAY = 5
@@ -182,8 +183,10 @@ Options (environment variable in brackets):
                            two or more)
   --ctx-size N|auto        llama-server context size [PLAMO3_CTX_SIZE] (default auto: the
                            model maximum {NATIVE_CTX}, reduced by llama.cpp to fit the memory)
-  --web-port PORT          web server port [PLAMO3_WEB_PORT] (default {DEFAULTS['web_port']})
-  --llama-port PORT        llama-server port [PLAMO3_LLAMA_PORT] (default {DEFAULTS['llama_port']})
+  --web-port PORT          web server port [PLAMO3_WEB_PORT] (default {DEFAULTS['web_port']}; when the
+                           port is in use, another one is asked for)
+  --llama-port PORT        llama-server port [PLAMO3_LLAMA_PORT] (default {DEFAULTS['llama_port']}; asked
+                           like the web server port)
   --listen                 let the web server listen on 0.0.0.0 (all interfaces)
   --no-listen              let the web server listen on 127.0.0.1 only (default)
                            [PLAMO3_LISTEN=yes|no]
@@ -218,6 +221,14 @@ def human(size):
         if size < 1024 or unit == "TiB":
             return f"{size:.0f}{unit}" if unit == "B" else f"{size:.1f}{unit}"
         size /= 1024
+
+
+def port_number(text):
+    """text as a port number (1-65535, without leading zeros), or None if it is not one."""
+    text = str(text).strip()
+    if not re.fullmatch(r"[0-9]{1,5}", text) or not 1 <= int(text) <= 65535:
+        return None
+    return str(int(text))
 
 
 def gguf_name(model, quant):
@@ -658,6 +669,9 @@ def port_user(port):
     return "other"
 
 
+PORT_USERS = {"web": f"a {APP_TITLE} web server", "llama": "a llama-server", "other": "another program"}
+
+
 # ---------------------------------------------------------------- download
 
 class Progress:
@@ -918,6 +932,53 @@ class Installer:
         if not self.val["backend"]:
             self.val["backend"] = detect_backend()
 
+    def port_holder(self, port):
+        """Who listens on TCP port `port` (a port number as text): "" (nobody), "ours" (a
+        server of the existing installation on one of its saved ports) or a description
+        of the program, such as "a llama-server"."""
+        user = port_user(int(port))
+        if user in ("web", "llama") and port in (self.saved.get(key) for key in PORT_KEYS):
+            return "ours"
+        return PORT_USERS[user] if user else ""
+
+    def port_problem(self, key, text):
+        """Why text cannot be the port `key` (web_port or llama_port); "" if it can.  The
+        llama-server port is asked after the web server port, so only the llama-server
+        port is compared with the other one, unless the llama-server port was given by
+        option or environment.  A running server of the existing installation is not a
+        reason to ask for another port: preflight then says that it has to be closed."""
+        port = port_number(text)
+        if port is None:
+            return f"invalid port number: {text}"
+        if key == "web_port":
+            if "llama_port" in self.from_user and port == port_number(self.val["llama_port"]):
+                return f"TCP port {port} is the port given for llama-server (--llama-port)"
+        elif port == port_number(self.val["web_port"]):
+            return f"TCP port {port} is the web server port"
+        holder = self.port_holder(port)
+        if holder and holder != "ours":
+            return f"TCP port {port} is already in use by {holder}"
+        return ""
+
+    def prompt_port(self, key, prompt):
+        """Ask for the port `key` (web_port or llama_port).  A port that cannot be used
+        (held by another program, the other port, not a port number) is not accepted: the
+        installer says why and asks for another one."""
+        if key in self.from_user or not self.interactive:
+            return
+        port = self.val[key]
+        why = self.port_problem(key, port)
+        if not why:
+            answer = self.read_line(f"{prompt} [{port}]: ")
+            if answer:
+                port = answer
+                why = self.port_problem(key, port)
+        while why:
+            warn(why)
+            port = self.read_line(f"{prompt} (specify another port): ") or port
+            why = self.port_problem(key, port)
+        self.val[key] = port_number(port)
+
     def prompt_values(self):
         if not self.interactive:
             return
@@ -932,8 +993,8 @@ class Installer:
                      f"Detected GPUs: {', '.join(vendors) or 'none'}.  Available llama.cpp backends:\n{lines}")
         self.ask("ctx_size", f"Context size (auto = model maximum {NATIVE_CTX}, reduced to fit the memory; "
                              f"or 512-{NATIVE_CTX})")
-        self.ask("web_port", "Web server port")
-        self.ask("llama_port", "llama-server port")
+        self.prompt_port("web_port", "Web server port")
+        self.prompt_port("llama_port", "llama-server port")
         self.ask("listen", "Let the web server accept connections from other hosts (no login)? (yes/no)")
         self.ask("expose_llama", "Expose llama-server to other hosts (API key required)? (yes/no)")
         for key in FLAG_KEYS:
@@ -962,10 +1023,10 @@ class Installer:
             val["ctx_size"] = str(int(val["ctx_size"]))
             if not 512 <= int(val["ctx_size"]) <= NATIVE_CTX:
                 raise Die(f"context size must be auto or between 512 and {NATIVE_CTX}")
-        for key in ("web_port", "llama_port"):
-            if not re.fullmatch(r"[0-9]{1,5}", val[key]) or not 1 <= int(val[key]) <= 65535:
+        for key in PORT_KEYS:
+            if port_number(val[key]) is None:
                 raise Die(f"invalid port number: {val[key]}")
-            val[key] = str(int(val[key]))
+            val[key] = port_number(val[key])
         if val["web_port"] == val["llama_port"]:
             raise Die("the web server and llama-server ports must differ")
         if val["backend"] == "cpu":
@@ -1025,22 +1086,22 @@ Installation settings:
 
     # ---- preflight
 
-    def check_not_running(self, ports):
-        """Stop if the installed servers are running, or if a port is taken."""
+    def check_not_running(self):
+        """Stop if the installed servers are running, or if a port is taken.  (Interactively
+        the ports were already checked when they were asked; this is for a port given by
+        option or taken without asking.)"""
         destdir = self.val["destdir"]
         llama_dir = os.path.join(destdir, "llama.cpp")
         running = False
         if os.path.isdir(llama_dir):
             running = any(file_in_use(os.path.join(llama_dir, name, LLAMA_SERVER_EXE)) for name in os.listdir(llama_dir))
-        users = {port: port_user(port) for port in ports}
-        saved_ports = {self.saved.get("web_port"), self.saved.get("llama_port")}
-        ours = [port for port, user in users.items() if user in ("web", "llama") and str(port) in saved_ports]
-        if running or ours:
+        holders = {key: self.port_holder(self.val[key]) for key in PORT_KEYS}
+        if running or "ours" in holders.values():
             raise Die(f"{APP_TITLE} is running; close its window (Web UI or llama-server) and run the installer again")
-        for port, user in users.items():
-            if user:
-                what = {"web": f"a {APP_TITLE} web server", "llama": "a llama-server", "other": "another program"}[user]
-                raise Die(f"TCP port {port} is already in use by {what}")
+        for key, holder in holders.items():
+            if holder:
+                raise Die(f"TCP port {self.val[key]} is already in use by {holder}; "
+                          f"specify another port with --{key.replace('_', '-')}")
 
     def preflight(self):
         val = self.val
@@ -1048,7 +1109,7 @@ Installation settings:
         build = windows_build()
         if build is not None and build < 22000:
             self.warn_continue(f"only Windows 11 is supported (found Windows build {build})")
-        self.check_not_running([int(val["web_port"]), int(val["llama_port"])])
+        self.check_not_running()
 
         # An existing destdir must be empty or a previous installation (uninstall removes it).
         destdir = val["destdir"]
@@ -1307,7 +1368,7 @@ Installation settings:
         val = self.val
         data = {"version": 1}
         for key in KEYS:
-            data[key] = int(val[key]) if key in ("web_port", "llama_port") else val[key]
+            data[key] = int(val[key]) if key in PORT_KEYS else val[key]
         data["llama_tag"] = LLAMA_TAG
         write_text(os.path.join(val["destdir"], CONFIG_NAME), json.dumps(data, indent=2) + "\n")
 
@@ -1466,7 +1527,7 @@ were kept; remove them manually if they are no longer needed.""")
 
     def check_running_for_uninstall(self):
         ports = []  # of the installation; without its settings there is nothing to ask
-        for key in ("web_port", "llama_port"):
+        for key in PORT_KEYS:
             try:
                 ports.append(int(self.saved[key]))
             except (KeyError, ValueError):

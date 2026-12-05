@@ -24,11 +24,11 @@ from support import (BAT, CLIENT, INSTALLER, SERVER, STUB, FileServer, free_port
 
 ins = load_module("plamo3_installer", INSTALLER)
 
-# The files copied unchanged from plamo-3-translate-installer-for-resolute, commit 3090f15
+# The files copied unchanged from plamo-3-translate-installer-for-resolute, commit 5dade9d
 # (git blob ids).  Update them together with CLAUDE.md when new copies are taken.
 RESOLUTE_BLOBS = {
     SERVER: "8ce580dfde632cf6462d79bfcd22d02e2e4557de",
-    CLIENT: "40b0298ea60ba077518e3e40da05185a2e8df285",
+    CLIENT: "380983d344669ff6f013fffec626e1dedabd057e",
 }
 
 
@@ -103,7 +103,7 @@ class PinnedFiles(unittest.TestCase):
         self.assertEqual(set(ins.LLAMA_ASSETS), set(ins.BACKENDS))
         for assets in ins.LLAMA_ASSETS.values():
             for name, digest, size in assets:
-                self.assertRegex(name, r"^(llama-b12366|cudart-llama)-bin-win-.*-x64\.zip$")
+                self.assertRegex(name, r"^(llama-b13007|cudart-llama)-bin-win-.*-x64\.zip$")
                 self.assertRegex(digest, r"^[0-9a-f]{64}$")
                 self.assertGreater(size, 0)
         for (model, quant), (digest, size) in ins.GGUF.items():
@@ -115,8 +115,8 @@ class PinnedFiles(unittest.TestCase):
                          "4f672106b847200bfdc0f6af6c321cd94eba1aed/plamo-3-translate-2b-Q4_K_M.gguf")
 
     def test_generated_batch_files_are_ascii(self):
-        self.assertTrue(ins.client_bat("28080").isascii())
-        self.assertIn('"%~dp0python\\python.exe" "%~dp0app\\plamo-3-translate-client.py" %*', ins.client_bat("28080"))
+        self.assertTrue(ins.client_bat("8081").isascii())
+        self.assertIn('"%~dp0python\\python.exe" "%~dp0app\\plamo-3-translate-client.py" %*', ins.client_bat("8081"))
         self.assertIn("http://127.0.0.1:28081", ins.client_bat("28081"))
 
 
@@ -139,6 +139,7 @@ class Values(TempCase):
         super().setUp()
         self.patch("validate_destdir", os.path.abspath)
         self.patch("detect_backend", lambda: "cpu")
+        self.patch("port_user", lambda port: "")  # the ports of the development host do not matter
 
     def resolve(self, *argv, environ=None, saved=None):
         destdir = os.path.join(self.dir, "dest")
@@ -157,7 +158,7 @@ class Values(TempCase):
         inst = self.resolve()
         self.assertEqual({k: v for k, v in inst.val.items() if k != "destdir"},
                          {"model": "2b", "quant": "Q4_K_M", "backend": "cpu", "gpus": "", "ctx_size": "auto",
-                          "web_port": "18080", "llama_port": "28080", "listen": "no", "expose_llama": "no"})
+                          "web_port": "8080", "llama_port": "8081", "listen": "no", "expose_llama": "no"})
 
     def test_option_beats_environment_beats_saved_beats_default(self):
         saved = {"model": "8b", "quant": "Q2_K", "web_port": 18081, "llama_port": 28081, "ctx_size": "8192",
@@ -196,7 +197,7 @@ class Values(TempCase):
                 (("--ctx-size", "big"), "auto or an integer"),
                 (("--web-port", "0"), "invalid port number"),
                 (("--llama-port", "65536"), "invalid port number"),
-                (("--web-port", "28080"), "ports must differ"),
+                (("--web-port", "8081"), "ports must differ"),
                 (("--backend", "vulkan", "--gpus", "Vulkan0;x"), "invalid --gpus")):
             with self.assertRaises(ins.Die, msg=argv) as caught:
                 self.resolve(*argv)
@@ -225,7 +226,7 @@ class Values(TempCase):
             quiet(inst.prompt_values)
             inst.validate()
         self.assertEqual(inst.val, {"destdir": destdir, "model": "0.8b", "quant": "Q4_K_M", "backend": "cpu",
-                                    "gpus": "", "ctx_size": "8192", "web_port": "18080", "llama_port": "28090",
+                                    "gpus": "", "ctx_size": "8192", "web_port": "8080", "llama_port": "28090",
                                     "listen": "yes", "expose_llama": "no"})
 
     def test_values_given_are_not_asked(self):
@@ -234,6 +235,143 @@ class Values(TempCase):
         inst.interactive = True
         with mock.patch("builtins.input", side_effect=AssertionError("asked")):
             inst.prompt_values()
+
+
+class Ports(TempCase):
+    """The two port questions: a port that cannot be used is asked for again."""
+
+    def setUp(self):
+        super().setUp()
+        self.patch("validate_destdir", os.path.abspath)
+        self.patch("detect_backend", lambda: "cpu")
+        self.users = {}  # port -> what port_user() finds there
+        self.patch("port_user", lambda port: self.users.get(port, ""))
+        self.destdir = os.path.join(self.dir, "dest")
+
+    def installer(self, *argv, saved=None, interactive=True):
+        if saved is not None:
+            os.makedirs(self.destdir, exist_ok=True)
+            with open(os.path.join(self.destdir, "install.json"), "w", encoding="utf-8") as f:
+                json.dump(saved, f)
+        inst = make_installer("--destdir", self.destdir, *argv, interactive=interactive)
+        inst.resolve_destdir()
+        inst.load_saved()
+        inst.resolve_values()
+        return inst
+
+    def ask(self, inst, *answers):
+        """Ask for both ports; returns (the prompts shown, standard error)."""
+        replies = iter(answers)
+        prompts = []
+
+        def reply(prompt):
+            prompts.append(prompt)
+            return next(replies)
+
+        def both():
+            inst.prompt_port("web_port", "Web server port")
+            inst.prompt_port("llama_port", "llama-server port")
+
+        with mock.patch("builtins.input", reply):
+            result, out, err = quiet(both)
+        self.assertIsNone(result)
+        self.assertEqual(list(replies), [], "answers that were not asked for")
+        return prompts, err
+
+    def test_port_number(self):
+        for text, expected in (("8080", "8080"), ("08080", "8080"), (" 80 ", "80"), ("1", "1"), ("65535", "65535"),
+                               ("0", None), ("65536", None), ("123456", None), ("", None), ("x", None),
+                               ("-1", None), ("80.0", None), ("8080 8081", None)):
+            self.assertEqual(ins.port_number(text), expected, text)
+
+    def test_free_defaults_are_offered(self):
+        inst = self.installer()
+        prompts, err = self.ask(inst, "", "")
+        self.assertEqual(prompts, ["Web server port [8080]: ", "llama-server port [8081]: "])
+        self.assertEqual(err, "")
+        self.assertEqual((inst.val["web_port"], inst.val["llama_port"]), ("8080", "8081"))
+        inst = self.installer()
+        self.ask(inst, "08090", " 8091")
+        self.assertEqual((inst.val["web_port"], inst.val["llama_port"]), ("8090", "8091"))
+
+    def test_default_in_use_is_not_offered(self):
+        self.users = {8080: "other", 8081: "llama", 9000: "web"}
+        inst = self.installer()
+        prompts, err = self.ask(inst, "9000", "abc", "", "9001", "9001", "9002")
+        self.assertEqual(prompts, ["Web server port (specify another port): "] * 4
+                         + ["llama-server port (specify another port): "] * 2)
+        for text, count in (("TCP port 8080 is already in use by another program", 1),
+                            ("TCP port 9000 is already in use by a PLaMo 3 Translate web server", 1),
+                            ("invalid port number: abc", 2),  # an empty answer does not get past it
+                            ("TCP port 8081 is already in use by a llama-server", 1),
+                            ("TCP port 9001 is the web server port", 1)):
+            self.assertEqual(err.count(text), count, text)
+        self.assertEqual((inst.val["web_port"], inst.val["llama_port"]), ("9001", "9002"))
+
+    def test_answer_in_use_is_asked_again(self):
+        self.users = {9000: "other"}
+        inst = self.installer()
+        prompts, err = self.ask(inst, "9000", "8081", "8082")
+        self.assertEqual(prompts, ["Web server port [8080]: ", "Web server port (specify another port): ",
+                                   "llama-server port (specify another port): "])
+        self.assertIn("TCP port 9000 is already in use by another program", err)
+        self.assertIn("TCP port 8081 is the web server port", err)  # the default of the second question
+        self.assertEqual((inst.val["web_port"], inst.val["llama_port"]), ("8081", "8082"))
+        inst = self.installer()
+        self.ask(inst, "8081", "8080")
+        self.assertEqual((inst.val["web_port"], inst.val["llama_port"]), ("8081", "8080"))
+
+    def test_port_given_by_option_is_not_asked(self):
+        self.users = {8085: "other"}
+        inst = self.installer("--llama-port", "8080")
+        prompts, err = self.ask(inst, "8082")
+        self.assertEqual(prompts, ["Web server port (specify another port): "])
+        self.assertIn("TCP port 8080 is the port given for llama-server (--llama-port)", err)
+        self.assertEqual((inst.val["web_port"], inst.val["llama_port"]), ("8082", "8080"))
+        # A port in use that was given is found by the prerequisite check, with the option to give.
+        inst = self.installer("--web-port", "8085")
+        prompts, err = self.ask(inst, "")
+        self.assertEqual(prompts, ["llama-server port [8081]: "])
+        inst.validate()
+        with self.assertRaises(ins.Die) as caught:
+            inst.check_not_running()
+        self.assertEqual(str(caught.exception),
+                         "TCP port 8085 is already in use by another program; specify another port with --web-port")
+
+    def test_without_a_terminal_nothing_is_asked(self):
+        self.users = {8081: "llama"}
+        inst = self.installer(interactive=False)
+        prompts, err = self.ask(inst)
+        self.assertEqual(prompts, [])
+        inst.validate()
+        with self.assertRaises(ins.Die) as caught:
+            inst.check_not_running()
+        self.assertEqual(str(caught.exception),
+                         "TCP port 8081 is already in use by a llama-server; specify another port with --llama-port")
+
+    def test_existing_installation_keeps_its_ports(self):
+        saved = {"web_port": 18080, "llama_port": 28080}
+        inst = self.installer(saved=saved)
+        prompts, err = self.ask(inst, "", "")
+        self.assertEqual(prompts, ["Web server port [18080]: ", "llama-server port [28080]: "])
+        self.assertEqual((inst.val["web_port"], inst.val["llama_port"]), ("18080", "28080"))
+        # Its own servers on these ports are no reason to ask for other ports: they have to
+        # be closed, which the prerequisite check says.
+        self.users = {18080: "web", 28080: "llama"}
+        inst = self.installer(saved=saved)
+        prompts, err = self.ask(inst, "", "")
+        self.assertEqual(prompts, ["Web server port [18080]: ", "llama-server port [28080]: "])
+        self.assertEqual(err, "")
+        inst.validate()
+        with self.assertRaises(ins.Die) as caught:
+            inst.check_not_running()
+        self.assertIn("PLaMo 3 Translate is running", str(caught.exception))
+        # A llama-server on another port is not ours.
+        self.users = {8081: "llama"}
+        inst = self.installer(saved=saved)
+        prompts, err = self.ask(inst, "", "8081", "28080")
+        self.assertIn("TCP port 8081 is already in use by a llama-server", err)
+        self.assertEqual(inst.val["llama_port"], "28080")
 
 
 class Terminal(unittest.TestCase):
@@ -496,6 +634,7 @@ class Devices(TempCase):
         self.patch("validate_destdir", os.path.abspath)
         self.patch("detect_backend", mock.Mock(side_effect=AssertionError("detected")))
         self.patch("gpu_vendors", mock.Mock(side_effect=AssertionError("detected")))
+        self.patch("port_user", lambda port: "")
         inst = make_installer("--destdir", self.dir, "--backend", "cpu", interactive=True)
         inst.resolve_destdir()
         inst.resolve_values()
@@ -611,11 +750,11 @@ class EndToEnd(TempCase):
         self.assertEqual(self.config(), {
             "version": 1, "destdir": self.destdir, "model": "0.8b", "quant": "Q4_K_M", "backend": "cpu", "gpus": "",
             "ctx_size": "auto", "web_port": self.web_port, "llama_port": self.llama_port, "listen": "no",
-            "expose_llama": "no", "llama_tag": "b12366"})
+            "expose_llama": "no", "llama_tag": "b13007"})
         for name in (".plamo-3-translate-installation", "plamo-3-translate-client.bat",
                      "app/plamo-3-translate-server.py", "app/plamo-3-translate-client.py",
                      "app/plamo-3-translate-launcher.py", "app/plamo-3-translate-installer.py",
-                     "llama.cpp/b12366-cpu/llama-server.exe", "llama.cpp/b12366-cpu/.installed",
+                     "llama.cpp/b13007-cpu/llama-server.exe", "llama.cpp/b13007-cpu/.installed",
                      "models/plamo-3-translate-0.8b-Q4_K_M.gguf"):
             self.assertTrue(os.path.isfile(os.path.join(self.destdir, name)), name)
         self.assertFalse(os.path.exists(os.path.join(self.destdir, "llama-api-key.txt")))
@@ -650,7 +789,7 @@ class EndToEnd(TempCase):
         self.assertIsNone(result, err + out)
         self.assertEqual(inst.val["model"], "0.8b")
         self.assertEqual(inst.val["web_port"], str(self.web_port))
-        self.assertIn("llama.cpp b12366 (cpu) is already installed", out)
+        self.assertIn("llama.cpp b13007 (cpu) is already installed", out)
         self.assertFalse(os.path.exists(os.path.join(self.destdir, "command-prompt.bat")))
         self.assertIn("Reusing plamo-3-translate-0.8b-Q4_K_M.gguf", out)
         self.assertEqual(len(self.server.requests), requests)
@@ -662,7 +801,7 @@ class EndToEnd(TempCase):
         self.assertIn("Deleted plamo-3-translate-0.8b-Q4_K_M.gguf", out)
         self.assertIn("does not find any GPU with the vulkan backend", err)
         self.assertEqual(os.listdir(os.path.join(self.destdir, "models")), ["plamo-3-translate-0.8b-Q4_0.gguf"])
-        self.assertEqual(os.listdir(os.path.join(self.destdir, "llama.cpp")), ["b12366-vulkan"])
+        self.assertEqual(os.listdir(os.path.join(self.destdir, "llama.cpp")), ["b13007-vulkan"])
         config = self.config()
         self.assertEqual((config["quant"], config["backend"], config["gpus"], config["listen"],
                           config["expose_llama"]), ("Q4_0", "vulkan", "all", "yes", "yes"))
@@ -700,7 +839,8 @@ class EndToEnd(TempCase):
             inst, result, out, err = self.install("--model", "0.8b", "--backend", "cpu", "--accept-license",
                                                   "--web-port", str(self.web_port),
                                                   "--llama-port", str(self.llama_port))
-        self.assertIn(f"TCP port {self.web_port} is already in use by another program", str(result))
+        self.assertIn(f"TCP port {self.web_port} is already in use by another program; "
+                      "specify another port with --web-port", str(result))
         self.assertFalse(os.path.exists(self.destdir))
 
         os.makedirs(self.destdir)

@@ -66,7 +66,7 @@ def make_install_tree(root, **settings):
     """A minimal install directory for the launcher, with the stub as llama-server.exe."""
     cfg = {"version": 1, "destdir": root, "model": "0.8b", "quant": "Q4_K_M", "backend": "cpu",
            "gpus": "", "ctx_size": "auto", "web_port": free_port(), "llama_port": free_port(),
-           "listen": "no", "expose_llama": "no", "llama_tag": "b12366"}
+           "listen": "no", "expose_llama": "no", "llama_tag": "b13007"}
     cfg.update(settings)
     os.makedirs(os.path.join(root, "app"))
     os.makedirs(os.path.join(root, "models"))

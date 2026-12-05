@@ -11,7 +11,7 @@ It accepts the command line the launcher and the installer use, and answers /hea
     STUB_BUSY_SECONDS   seconds after start-up during which /slots reports a busy slot
     STUB_DEVICES        output lines of --list-devices, separated by "|"
     STUB_ARGS_FILE      write the command line (JSON) to this file at start-up
-    STUB_GPU_LINES      log lines printed only with -lv 4 (as llama-server b12366 does with
+    STUB_GPU_LINES      log lines printed only with -lv 4 (as llama-server b13007 does with
                         "using device ..."), separated by "|", followed by a "load_tensors:" line
     STUB_PROBE_ARGS_FILE  with -lv 4, write the command line here instead of STUB_ARGS_FILE
     LLAMA_API_KEY       when set, requests other than /health need "Authorization: Bearer <key>"
@@ -45,7 +45,7 @@ def main():
     args = parser.parse_args()
 
     if args.version:
-        print("version: 12366 (stub)", file=sys.stderr)
+        print("version: 1.1.1-dev (build 13007, stub)", file=sys.stderr)
         return 0
     if args.list_devices:
         print("Available devices:")

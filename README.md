@@ -9,7 +9,8 @@ This is the Windows counterpart of plamo-3-translate-installer-for-resolute (Ubu
 ## Status
 
 - Developed on Linux. The logic of the installer and the launcher is covered by tests that run there (`python3 -m unittest discover tests`); the Windows-only parts (the `.bat` file, access rights, shortcuts, elevation, the job object) cannot be run there.
-- Tested on Windows 11 with the `cpu` backend (0.8B Q4_0 and 2B Q4_K_M), by hand and with `tests\windows-check.bat` (see [Development](#development); all 43 checks passed on 2026-11-16): interactive and non-interactive installation, re-running, `--expose-llama`, uninstalling and installing again, the Start menu and "Send to" shortcuts and closing their windows, the error screens when one server is started while the other runs, the access rights of the install directory, and the client. The PC had the Visual C++ runtime installed, so it is not known whether llama-server starts without it.
+- Tested on Windows 11 with the `cpu` backend (0.8B Q4_0 and 2B Q4_K_M), by hand and with `tests\windows-check.bat` (see [Development](#development); all 43 checks passed on 2026-11-16): interactive and non-interactive installation, re-running, `--expose-llama`, uninstalling and installing again, the Start menu and "Send to" shortcuts and closing their windows, the error screens when one server is started while the other runs, the access rights of the install directory, and the client. The PC had the Visual C++ runtime installed, so it is not known whether llama-server starts without it. These tests were made with llama.cpp b12366 and the former default ports (18080 and 28080).
+- **llama.cpp b13007, the default ports 8080 and 8081 and the questions for another port when one is in use have not been run on Windows yet** (they are covered by the tests on Linux; the b13007 archives were downloaded and compared with the checksums in the installer).
 - **The `vulkan`, `cuda12` and `cuda13` backends and `--gpus` are implemented but untested**: no Windows machine with a GPU was available.
 
 ## Prerequisites
@@ -38,7 +39,7 @@ install-plamo-3-translate.bat --uninstall                   uninstall
 - With options, run it from a command prompt opened with "Run as administrator" (the options would not survive the elevation prompt).
 - Every question has a corresponding command-line option (and environment variable). Only values that are not given are asked. When standard input is not a terminal, the defaults are used without asking.
 - Values are taken in this order: command-line option, environment variable, the previous installation (`install.json` in the install directory), default. The previous installation is looked for in the install directory in use, so give `--destdir` again when it is not the default.
-- Re-running the installer updates the installation in place (the files and shortcuts are overwritten; a GGUF file and a llama.cpp build that are already there are reused after checksum verification). If the model or quantization changed, the installer offers to delete the unused GGUF file. An API key generated for llama-server is kept. Close the PLaMo 3 Translate windows first: the installer stops if the servers are running.
+- Re-running the installer updates the installation in place (the files and shortcuts are overwritten; a GGUF file and a llama.cpp build that are already there are reused after checksum verification; llama.cpp builds of another backend or release are removed). If the model or quantization changed, the installer offers to delete the unused GGUF file. An API key generated for llama-server is kept. Close the PLaMo 3 Translate windows first: the installer stops if the servers are running.
 - At the end the installer starts the servers once, translates a test sentence through the web server and stops them again.
 - If Windows shows "Windows protected your PC" (SmartScreen) for a `.bat` file downloaded from the Internet, choose "More info" and "Run anyway", or open the file's Properties and tick "Unblock" first. When the repository was downloaded as a ZIP file, unblock the ZIP file before extracting it.
 
@@ -48,7 +49,7 @@ The Start menu folder "PLaMo 3 Translate" (for all users) contains:
 
 | Shortcut | What it does |
 |---|---|
-| PLaMo 3 Translate Web UI | Starts llama-server and the web server in a console window, waits until the model is loaded and opens `http://127.0.0.1:18080/` in the web browser. Closing the window (or Ctrl-C) stops both. Started a second time, it only opens the browser. |
+| PLaMo 3 Translate Web UI | Starts llama-server and the web server in a console window, waits until the model is loaded and opens `http://127.0.0.1:8080/` (the web server port) in the web browser. Closing the window (or Ctrl-C) stops both. Started a second time, it only opens the browser. |
 | PLaMo 3 Translate llama-server | Starts llama-server only, for `plamo-3-translate-client.py` and other clients of its API. Closing the window stops it. |
 | Uninstall PLaMo 3 Translate | Runs the uninstaller (asks for elevation). |
 
@@ -71,8 +72,8 @@ The "Send to" menu of Explorer gets an entry "PLaMo 3 Translate" (for the user w
 | `--backend cpu\|vulkan\|cuda12\|cuda13` | `PLAMO3_BACKEND` | suggested from the detected GPU |
 | `--gpus NAME[,NAME...]\|all` | `PLAMO3_GPUS` | one GPU, the one with the most free memory (asked when the backend sees two or more GPUs) |
 | `--ctx-size N\|auto` | `PLAMO3_CTX_SIZE` | `auto` (model maximum 262144, reduced to fit the memory) |
-| `--web-port PORT` | `PLAMO3_WEB_PORT` | `18080` |
-| `--llama-port PORT` | `PLAMO3_LLAMA_PORT` | `28080` |
+| `--web-port PORT` | `PLAMO3_WEB_PORT` | `8080` (another port is asked for when it is in use) |
+| `--llama-port PORT` | `PLAMO3_LLAMA_PORT` | `8081` (asked like the web server port) |
 | `--listen` / `--no-listen` | `PLAMO3_LISTEN` (`yes`/`no`) | `no` |
 | `--expose-llama` / `--no-expose-llama` | `PLAMO3_EXPOSE_LLAMA` (`yes`/`no`) | `no` |
 | `--accept-license` | `PLAMO3_ACCEPT_LICENSE` (`yes`) | — |
@@ -87,6 +88,8 @@ Backend suggestion: an NVIDIA GPU with a working driver (`nvidia-smi`) gives `cu
 GPU selection (untested): `--gpus` takes the device names that `llama-server --list-devices` prints for the installed backend (e.g. `Vulkan0`, or `CUDA0,CUDA1`), which are passed to llama-server with `--device`. When the backend sees two or more GPUs, the installer lists them and asks which to use (numbers such as `1` or `1,2`, or `all`); this happens after llama.cpp is installed, because the list comes from llama.cpp itself. The GPUs llama-server uses are shown after the translation test. llama-server logs them only at log verbosity 4, which the shortcuts do not use (it would log about five times as many lines per request), so the installer finds them with a short test run of llama-server (`-lv 4`, on a port of its own, stopped before the model is loaded) just before the translation test.
 
 Listening: by default both servers listen on `127.0.0.1` only. `--listen` lets the web server listen on `0.0.0.0` (all interfaces); it has no login, so anyone who can reach the port can translate. `--expose-llama` lets llama-server listen on `0.0.0.0` and protects it with an API key (see [below](#plamo-3-translate-clientpy)). **The installer never changes the Windows firewall**: other hosts can connect only if you allow the port yourself (Windows may ask about that when a server first listens on `0.0.0.0`).
+
+Ports: the installation uses two TCP ports, the web server port (default 8080) and the llama-server port (default 8081). When the installer asks for one of them and a program is listening on that port, it says so (it tells a PLaMo 3 Translate web server and a llama-server from other programs, but does not name the program) and asks for another port; the same happens when the answer is not a port number or when the llama-server port equals the web server port. It asks until it gets a port that can be used. A port given with `--web-port` / `--llama-port` or the environment variables, or taken without asking because standard input is not a terminal, is not asked again: if it is in use, the installer stops at the prerequisite check and says which option to give. The installer sees only the programs that are listening while it runs, and 8080 and 8081 are common defaults (llama-server itself uses 8080 when it is started without `--port`): if such a program is installed but not running at that moment, give other ports with the options, or whichever is started second fails to start. Re-running the installer keeps the ports of the existing installation (18080 and 28080 if it was installed before the defaults were changed); give `--web-port 8080 --llama-port 8081` to move it to the present defaults.
 
 Uninstalling: `--uninstall` (or the Start menu shortcut) removes the shortcuts (Start menu, and "Send to" of the user who runs it), the install directory and the logs of the user who runs it. Logs and "Send to" shortcuts of other users (in their profiles) and the copy of Python that the `.bat` file keeps in `%TEMP%\plamo-3-translate-installer` are kept.
 
@@ -117,15 +120,15 @@ Personal and non-commercial use is free. Commercial use requires registration wi
 
 ## Engine
 
-- llama.cpp b12366
-  - https://github.com/ggml-org/llama.cpp/releases/tag/b12366
+- llama.cpp b13007
+  - https://github.com/ggml-org/llama.cpp/releases/tag/b13007
 
 | Backend | llama.cpp build |
 |---|---|
-| `cpu` | `llama-b12366-bin-win-cpu-x64.zip` |
-| `vulkan` | `llama-b12366-bin-win-vulkan-x64.zip` |
-| `cuda12` | `llama-b12366-bin-win-cuda-12.4-x64.zip` and `cudart-llama-bin-win-cuda-12.4-x64.zip` |
-| `cuda13` | `llama-b12366-bin-win-cuda-13.5-x64.zip` and `cudart-llama-bin-win-cuda-13.5-x64.zip` |
+| `cpu` | `llama-b13007-bin-win-cpu-x64.zip` |
+| `vulkan` | `llama-b13007-bin-win-vulkan-x64.zip` |
+| `cuda12` | `llama-b13007-bin-win-cuda-12.4-x64.zip` and `cudart-llama-bin-win-cuda-12.4-x64.zip` |
+| `cuda13` | `llama-b13007-bin-win-cuda-13.5-x64.zip` and `cudart-llama-bin-win-cuda-13.5-x64.zip` |
 
 ## Quantization
 
@@ -139,18 +142,18 @@ Personal and non-commercial use is free. Commercial use requires registration wi
 ```
 Start menu shortcut ("Send to" runs --mode translate: llama-server if needed, then the client)
   └─ python.exe plamo-3-translate-launcher.py --mode webui      (console window)
-       ├─ llama-server.exe            127.0.0.1:28080   model, OpenAI-compatible API
+       ├─ llama-server.exe            127.0.0.1:8081    model, OpenAI-compatible API
        └─ python.exe plamo-3-translate-server.py
-                                      127.0.0.1:18080   translation page and JSON API
+                                      127.0.0.1:8080    translation page and JSON API
                                                         (talks to llama-server over TCP)
-web browser ──────────────────────────> 18080
-plamo-3-translate-client.py ──────────> 28080
+web browser ──────────────────────────> 8080
+plamo-3-translate-client.py ──────────> 8081
 ```
 
 - `install-plamo-3-translate.bat` only checks for administrator privileges, fetches the embeddable Python package (pinned by SHA-256) into `%TEMP%\plamo-3-translate-installer` and runs `plamo-3-translate-installer.py` with it. There is no PowerShell script file, so the PowerShell execution policy does not matter; PowerShell is used only for short inline commands (elevation, the `.lnk` files, the names of the display adapters).
 - `plamo-3-translate-installer.py` does the work: questions, checks, downloads (resumed after interruptions, verified by SHA-256), files, access rights, shortcuts, the translation test, and uninstalling.
 - `plamo-3-translate-launcher.py` is what the shortcuts run. It starts llama-server (`--jinja --no-prefill-assistant --alias plamo-3-translate`) and, for the Web UI, `plamo-3-translate-server.py` in its stand-alone mode (no nginx or uWSGI), waits for llama-server's `/health`, and opens the browser. The children are stopped with the window; a job object stops them even if the launcher is killed.
-- `plamo-3-translate-server.py` and `plamo-3-translate-client.py` are byte-identical copies from plamo-3-translate-installer-for-resolute (commit `3090f15`); changes to them are made there.
+- `plamo-3-translate-server.py` and `plamo-3-translate-client.py` are byte-identical copies from plamo-3-translate-installer-for-resolute (commit `5dade9d`); changes to them are made there.
 - Only the Python standard library is used.
 
 ### Files
@@ -158,7 +161,7 @@ plamo-3-translate-client.py ──────────> 28080
 ```
 <destdir>\                                  default C:\LLM\PLaMo3Translate
   python\                                   embeddable Python 3.14.10
-  llama.cpp\b12366-<backend>\               llama.cpp prebuilt binaries
+  llama.cpp\b13007-<backend>\               llama.cpp prebuilt binaries
   models\plamo-3-translate-<size>-<quant>.gguf
   app\plamo-3-translate-server.py
   app\plamo-3-translate-client.py
@@ -178,8 +181,8 @@ Downloads are verified with SHA-256 checksums built into the installer (the Pyth
 
 ## Client
 
-- Web browser (web server, TCP 18080)
-- plamo-3-translate-client.py (connects to llama-server, TCP 28080)
+- Web browser (web server, TCP 8080 by default)
+- plamo-3-translate-client.py (connects to llama-server, TCP 8081 by default)
 
 ### plamo-3-translate-client.py
 
@@ -197,7 +200,7 @@ plamo-3-translate-client --intermediate en --to ja -o out.md in.md   round trip:
 - Input and output are UTF-8, also on Windows: files must be saved as UTF-8, and piping text through standard input or output works as expected only in a console with code page 65001 (`chcp 65001`). Otherwise give files instead.
 - The wrapper sets `PLAMO3_LLAMA_URL` to the llama-server port of the installation and, when llama-server is exposed, `PLAMO3_LLAMA_API_KEY` from `llama-api-key.txt`, unless these variables are already set.
 - After Ctrl-C, `cmd.exe` asks "Terminate batch job (Y/N)?" because the client is run through a batch file; either answer is fine.
-- From another host, run `plamo-3-translate-client.py` itself with Python 3 and `--url http://<this PC>:28080` (this needs `--expose-llama`, the API key and the port opened in the firewall).
+- From another host, run `plamo-3-translate-client.py` itself with Python 3 and `--url http://<this PC>:8081` (this needs `--expose-llama`, the API key and the port opened in the firewall).
 
 | Option | Default |
 |---|---|
@@ -214,7 +217,7 @@ plamo-3-translate-client --intermediate en --to ja -o out.md in.md   round trip:
 | `--glossary2 FILE` | with `--intermediate`, the glossary of the second pass (intermediate to target); same format and limits as `--glossary` |
 | `--context TEXT` / `--context-file FILE` | background information about the document passed to the model |
 | `--chunk-chars N` | `20000`: maximum source characters per request |
-| `--url URL` | `$PLAMO3_LLAMA_URL`, or `http://127.0.0.1:28080` (`http://` only) |
+| `--url URL` | `$PLAMO3_LLAMA_URL`, or `http://127.0.0.1:8081` (`http://` only) |
 | `--api-key-file FILE` | the API key is taken from `$PLAMO3_LLAMA_API_KEY` |
 | `-q`, `--quiet` | no progress output (warnings and errors are still shown) |
 | `--list-languages` | print the language codes and exit |
@@ -241,7 +244,7 @@ plamo-3-translate-client --intermediate en --to ja -o out.md in.md   round trip:
 - Exit status: 0 success, 1 translation error (connection, API key, llama-server error), 2 invalid arguments or input, 130 interrupted.
 - API key: when llama-server is exposed (`--expose-llama`), every request needs the key the installer generated, which is stored in `llama-api-key.txt` in the install directory. On the PC itself the wrapper passes it automatically. The file is readable by every user of the PC (they need it to start llama-server), so it protects llama-server from other hosts, not from other users of the PC. On another host, copy the key into a file of your own and pass it with `--api-key-file` (or set `PLAMO3_LLAMA_API_KEY`):
   ```
-  python3 plamo-3-translate-client.py --url http://<this PC>:28080 --api-key-file plamo3-key.txt doc.md
+  python3 plamo-3-translate-client.py --url http://<this PC>:8081 --api-key-file plamo3-key.txt doc.md
   ```
   Without a key (or with a wrong one) the client stops with an explanation of how to give it.
 

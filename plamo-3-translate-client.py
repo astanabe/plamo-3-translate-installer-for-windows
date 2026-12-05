@@ -2,10 +2,10 @@
 """PLaMo 3 Translate command-line client.
 
 Translates a plain text or Markdown file (or standard input) by talking to llama-server
-directly (the TCP port set up by install-plamo-3-translate.sh on Ubuntu and by
-plamo-3-translate-installer-for-windows on Windows, 127.0.0.1:28080 by default), keeping the
-layout of the document.  Python standard library only; runs on Linux and Windows.  Files,
-standard input and a translation on standard output are UTF-8 on both.
+directly (the TCP port set up by install-plamo-3-translate.sh on Ubuntu, 127.0.0.1:8081 by
+default, or by plamo-3-translate-installer-for-windows on Windows), keeping the layout of
+the document.  Python standard library only; runs on Linux and Windows.  Files, standard
+input and a translation on standard output are UTF-8 on both.
 
 Long documents are split into chunks (paragraphs, then lines) of at most --chunk-chars
 characters; each request carries the preceding source/translation pairs as history so that
@@ -19,7 +19,7 @@ passes, and each pass has its own translation history.
 
 Environment variables:
     PLAMO3_LLAMA_URL        llama-server address, http://<host>:<port> (default
-                            http://127.0.0.1:28080)
+                            http://127.0.0.1:8081)
     PLAMO3_LLAMA_API_KEY    llama-server API key (needed when llama-server is exposed);
                             --api-key-file overrides it
 
@@ -43,7 +43,7 @@ import time
 import urllib.parse
 
 WINDOWS = sys.platform == "win32"
-DEFAULT_URL = "http://127.0.0.1:28080"
+DEFAULT_URL = "http://127.0.0.1:8081"
 TIMEOUT = 3600
 # The main thread waits for llama-server in steps of this many seconds: on Windows Ctrl-C
 # interrupts neither a blocking socket call nor a wait on a lock, only the time between two.
